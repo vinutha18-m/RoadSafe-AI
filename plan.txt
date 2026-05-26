@@ -1,0 +1,596 @@
+HC-SR04 → Arduino UNO
+                ↓
+        Detect pothole
+                ↓
+        Send signal
+                ↓
+ESP32-CAM → Capture Image
+                ↓
+        Send via WiFi
+                ↓
+Laptop / Server (YOLO)
+                ↓
+Bounding box + result
+
+
+AIzaSyCbQ8vzXhvuAyxrOZNmzXS4lZvq7Ak_OQQ&callback --google api
+
+
+```
+
+---
+
+# HOW TO RUN
+
+## Step 1
+
+Save file:
+
+```text
+static/dashboard.html
+```
+
+---
+
+## Step 2
+
+Run FastAPI:
+
+python -m uvicorn server:app --host 0.0.0.0 --port 8000 --reload
+
+```
+
+---
+
+## Step 3
+
+Open:
+
+```text
+
+http://127.0.0.1:8000/static/map.html
+
+```
+
+---
+
+# IMPORTANT
+
+Replace:
+
+```text
+
+
+with your real Google Maps API key.
+
+---
+
+# FEATURES INCLUDED
+
+✅ Google Maps
+✅ Live pothole markers
+✅ Uploaded ESP32 images
+✅ AI alerts
+✅ Severity panel
+✅ Analytics chart
+✅ Real-time refresh
+✅ AI assistant UI
+✅ Dark dashboard design
+✅ Responsive layout
+
+
+from fastapi import FastAPI, Request, Query
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
+from groq import Groq
+import os
+
+import numpy as np
+import cv2
+from ultralytics import YOLO
+import sqlite3, time, os, math
+
+app = FastAPI()
+
+# =========================
+# LIVE GPS LOCATION
+# =========================
+latest_location = {
+    "lat": 12.9716,
+    "lon": 77.5946
+}
+
+from fastapi.staticfiles import StaticFiles
+
+app.mount("/static", StaticFiles(directory="static"), name="static")
+
+
+groq_client = Groq(api_key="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")  # 🔴 paste your real key
+
+# =========================
+# CORS (IMPORTANT for mobile + web)
+# =========================
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# =========================
+# LOAD MODEL
+# =========================
+model = YOLO("yolov8n.pt")  # later replace with best.pt
+
+# =========================
+# DATABASE
+# =========================
+conn = sqlite3.connect("roads.db", check_same_thread=False)
+
+cursor = conn.cursor()
+
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS potholes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lat REAL,
+    lon REAL,
+    severity TEXT,
+    message TEXT,
+    image TEXT,
+    reports INTEGER DEFAULT 1,
+    timestamp INTEGER
+)
+""")
+
+conn.commit()
+
+# =========================
+# CHECK IF POTHOLE ALREADY EXISTS
+# =========================
+
+
+
+# ✅ ADD BELOW HERE
+
+
+
+# =========================
+# STATIC FILES
+# =========================
+os.makedirs("images", exist_ok=True)
+app.mount("/images", StaticFiles(directory="images"), name="images")
+
+# =========================
+# HAVERSINE
+# =========================
+def haversine(lat1, lon1, lat2, lon2):
+    R = 6371000
+    lat1, lon1, lat2, lon2 = map(math.radians, [lat1, lon1, lat2, lon2])
+
+    dlat = lat2 - lat1
+    dlon = lon2 - lon1
+
+    a = math.sin(dlat/2)**2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon/2)**2
+    c = 2 * math.atan2(math.sqrt(a), math.sqrt(1-a))
+
+    return R * c
+
+# =========================
+# DIRECTION CHECK
+# =========================
+def is_ahead(prev_lat, prev_lon, curr_lat, curr_lon, target_lat, target_lon):
+    move_vec = (curr_lat - prev_lat, curr_lon - prev_lon)
+    target_vec = (target_lat - curr_lat, target_lon - curr_lon)
+    dot = move_vec[0]*target_vec[0] + move_vec[1]*target_vec[1]
+    return dot > 0
+
+# =========================
+# ALERT GENERATION
+# =========================
+
+def generate_alert(depth, detections, vehicle_type="car"):
+    
+    # =========================
+    # RULE-BASED XAI
+    # =========================
+    if depth > 15:
+        severity = "CRITICAL"
+        color = "red"
+        reason = "Deep pothole may damage suspension and cause loss of control"
+
+    elif depth > 8:
+        severity = "SEVERE"
+        color = "orange"
+        reason = "Moderate pothole affects vehicle stability"
+
+    elif depth > 3:
+        severity = "MODERATE"
+        color = "yellow"
+        reason = "Minor road damage detected"
+
+    else:
+        severity = "SAFE"
+        color = "green"
+        reason = "Road condition looks safe"
+
+    # =========================
+    # VEHICLE-SPECIFIC ADVICE
+    # =========================
+    if vehicle_type == "bike":
+
+        vehicle_advice = (
+            "Reduce speed immediately. "
+            "Two-wheelers may skid or lose balance."
+        )
+
+    elif vehicle_type == "car":
+
+        vehicle_advice = (
+            "Slow down and avoid sudden braking."
+        )
+
+    elif vehicle_type == "bus":
+
+        vehicle_advice = (
+            "Heavy vehicle impact possible. "
+            "Reduce speed carefully."
+        )
+
+    elif vehicle_type == "walk":
+
+        vehicle_advice = (
+            "Walk carefully. Uneven surface detected."
+        )
+
+    else:
+
+        vehicle_advice = (
+            "Drive carefully."
+        )
+
+    # =========================
+    # GROQ LLM EXPLANATION
+    # =========================
+    try:
+
+        response = groq_client.chat.completions.create(
+
+            model="llama-3.3-70b-versatile",
+
+            messages=[{
+                "role": "user",
+
+                "content": f"""
+                A road anomaly was detected.
+
+                Depth: {depth} cm
+                Severity: {severity}
+                Vehicle Type: {vehicle_type}
+
+                Explain:
+                1. Risk level
+                2. Driver/pedestrian action
+                3. Safety advice
+
+                Keep response under 40 words.
+                """
+            }],
+
+            temperature=0.3,
+            max_tokens=80
+        )
+
+        explanation = response.choices[0].message.content.strip()
+
+        print("LLM OUTPUT:", explanation)
+
+    except Exception as e:
+
+        print("Groq ERROR:", e)
+
+        explanation = (
+            f"{severity}: {reason}. "
+            f"{vehicle_advice}"
+        )
+
+    # =========================
+    # FINAL OUTPUT
+    # =========================
+    return {
+
+        "severity": severity,
+
+        "color": color,
+
+        "reason": reason,
+
+        "vehicle_type": vehicle_type,
+
+        "explanation": explanation,
+
+        "simple_alert":
+            f"{severity} pothole ahead ({depth:.1f} cm)",
+
+        "vehicle_advice": vehicle_advice
+    }
+
+    # =========================
+    # GROQ LLM PART (ADD HERE)
+    # =========================
+  
+         
+# =========================
+# IMAGE UPLOAD (FIXED)
+# =========================
+from fastapi import UploadFile, File
+
+
+@app.post("/upload")
+async def upload_image(file: UploadFile = File(...)):
+
+    global latest_location
+    global latest_depth
+
+    contents = await file.read()
+
+    np_arr = np.frombuffer(contents, np.uint8)
+
+    img = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+
+    if img is None:
+        return {"error": "invalid image"}
+
+    # =========================
+    # YOLO DETECTION
+    # =========================
+    results = model(img)
+
+    annotated = results[0].plot()
+
+    detections = len(results[0].boxes)
+
+    # =========================
+    # LIVE GPS
+    # =========================
+    lat = latest_location["lat"]
+    lon = latest_location["lon"]
+
+    # =========================
+    # LIVE DEPTH
+    # =========================
+    depth = latest_depth
+
+
+    # =========================
+    # GENERATE ALERT
+    # =========================
+    alert = generate_alert(
+        depth,
+        detections,
+        vehicle_type="bike"
+    )
+
+    severity = alert["severity"]
+    danger_score = depth * max(detections, 1)
+
+    # =========================
+    # SAVE IMAGE
+    # =========================
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+    IMAGE_DIR = os.path.join(BASE_DIR, "images")
+
+    os.makedirs(IMAGE_DIR, exist_ok=True)
+
+    image_name = f"out_{int(time.time())}.jpg"
+
+    filename = os.path.join(
+        IMAGE_DIR,
+        image_name
+    )
+
+    cv2.imwrite(filename, annotated)
+
+    # =========================
+    # CHECK EXISTING POTHOLE
+    # =========================
+    cursor.execute("""
+    SELECT id, reports
+    FROM potholes
+    WHERE ABS(lat - ?) < 0.0005
+    AND ABS(lon - ?) < 0.0005
+    """, (lat, lon))
+
+    existing = cursor.fetchone()
+
+    # =========================
+    # UPDATE REPORTS
+    # =========================
+    if existing:
+
+        pothole_id = existing[0]
+
+        reports = existing[1] + 1
+
+        cursor.execute("""
+        UPDATE potholes
+        SET reports = ?, timestamp = ?
+        WHERE id = ?
+        """, (
+            reports,
+            int(time.time()),
+            pothole_id
+        ))
+
+    else:
+
+        cursor.execute("""
+        INSERT INTO potholes
+        (lat, lon, severity, message, image, reports, timestamp)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (
+            lat,
+            lon,
+            severity,
+            alert["explanation"],
+            f"images/{image_name}",
+            1,
+            int(time.time())
+        ))
+
+    conn.commit()
+
+    return {
+        "status": "ok",
+        "alert": alert
+    }
+    
+
+# =========================
+# GET DATA
+# =========================
+@app.get("/data")
+def get_data():
+
+    cursor.execute("""
+    SELECT lat, lon, severity, message, image, reports
+    FROM potholes
+    """)
+
+    rows = cursor.fetchall()
+
+    return [
+        {
+            "lat": r[0],
+            "lon": r[1],
+            "severity": r[2],
+            "message": r[3],
+            "image": f"/{r[4]}",
+            "reports": r[5]
+          
+        }
+        for r in rows
+    ]
+# =========================
+# ALERT CHECK
+# =========================
+@app.get("/check")
+def check_danger(
+    lat: float = Query(...),
+    lon: float = Query(...),
+    prev_lat: float = Query(...),
+    prev_lon: float = Query(...)
+):
+
+    cursor.execute("SELECT lat, lon, severity, image, timestamp FROM potholes")
+    rows = cursor.fetchall()
+
+    alerts = []
+    now = time.time()
+
+    for r in rows:
+        pothole_lat, pothole_lon, severity, image, ts = r
+
+        # ⏱ Time filter (7 days)
+        if now - ts > 7 * 24 * 3600:
+            continue
+
+        # 📏 Distance filter
+        dist = haversine(lat, lon, pothole_lat, pothole_lon)
+        if dist > 150:
+            continue
+
+        # 🧭 Direction filter
+        if not is_ahead(prev_lat, prev_lon, lat, lon, pothole_lat, pothole_lon):
+            continue
+
+        # ⚠ Severity filter
+        if severity not in ["SEVERE", "CRITICAL"]:
+            continue
+
+        alerts.append({
+        "severity": severity,
+        "distance": int(dist),
+        "image": f"/{image}",
+        "message": f"{severity} pothole ahead"   # 🔥 add this
+    })
+
+    if alerts:
+        alerts.sort(key=lambda x: x["distance"])
+        return {"alert": "⚠ Dangerous road ahead", "details": alerts}
+
+    return {"alert": None}
+
+# =========================
+# STATS (dashboard)
+# =========================
+@app.get("/stats")
+def stats():
+    cursor.execute("SELECT severity, COUNT(*) FROM potholes GROUP BY severity")
+    rows = cursor.fetchall()
+
+    return {r[0]: r[1] for r in rows}
+
+# =========================
+# HOME
+# =========================
+@app.get("/")
+def home():
+    return {"message": "🚀 Road Safety AI Server Running"}
+
+@app.get("/test-llm")
+def test_llm():
+    return generate_alert(10, 1)
+
+# =========================
+# RECEIVE LIVE GPS FROM MOBILE
+# =========================
+@app.get("/set-location")
+def set_location(lat: float, lon: float):
+
+    global latest_location
+
+    latest_location["lat"] = lat
+    latest_location["lon"] = lon
+
+    print("📍 GPS Updated:", latest_location)
+
+    return {
+        "status": "location updated",
+        "location": latest_location
+    }
+
+
+# =========================
+# RECEIVE DEPTH FROM ESP32
+# =========================
+@app.get("/set-depth")
+def set_depth(depth: float):
+
+    global latest_depth
+
+    latest_depth = depth
+
+    print("📏 Depth Updated:", depth)
+
+    return {
+        "status": "depth updated",
+        "depth": depth
+    }
+
+
+#python -m uvicorn server:app --host 0.0.0.0 --port 8000 --reload
+
+
+
+
+
+<script
+  async
+  defer
+  src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCbQ8vzXhvuAyxrOZNmzXS4lZvq7Ak_OQ&callback=initMap">
+</script>
+
+

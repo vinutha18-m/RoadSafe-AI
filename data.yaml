@@ -1,0 +1,10 @@
+train: dataset/train/images
+val: dataset/train/images
+
+nc: 4
+
+names:
+  0: pothole
+  1: flood
+  2: debris
+  3: broken_surface
